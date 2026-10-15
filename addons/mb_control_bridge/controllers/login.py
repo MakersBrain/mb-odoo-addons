@@ -163,6 +163,10 @@ class MBLogin(OAuthLoginBase):
     @http.route()
     def web_login(self, *args, **kwargs):
         ensure_db()
+        # Odoo 19 treats X-Odoo-Database selection without an existing session
+        # as stateless. Login explicitly needs its server-side PKCE attempt
+        # and session cookie; ensure_db has already bound the allowed database.
+        request.session.can_save = True
         if should_redirect_to_mb_sso(
             request.httprequest.method,
             bool(request.session.uid),
@@ -296,6 +300,7 @@ class MBCodeFlowController(OAuthControllerBase):
     @http.route()
     def signin(self, **params):
         ensure_db()
+        request.session.can_save = True
         pending = _pending_attempts()
         if not _has_pending_attempt(params.get("state"), pending):
             configured = int(
@@ -311,7 +316,13 @@ class MBCodeFlowController(OAuthControllerBase):
             # Never let the built-in bearer/implicit callback authenticate the
             # configured MakersBrain provider, even if an attacker supplies a
             # syntactically valid auth_oauth state object.
-            if configured and state.get("p") == configured:
+            if (
+                not isinstance(state, dict)
+                or not isinstance(state.get("d"), str)
+                or not isinstance(state.get("p"), int)
+                or isinstance(state.get("p"), bool)
+                or (configured and state.get("p") == configured)
+            ):
                 response = request.redirect("/web/login?oauth_error=2", 303)
                 response.autocorrect_location_header = False
                 return response
