@@ -1,8 +1,28 @@
 name: Odoo extension release
+run-name: ${{ inputs.request_id && format('release-request-{0}', inputs.request_id) || format('Odoo release {0}', github.sha) }}
 
 on:
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Control-plane build request correlation
+        required: false
+        type: string
+      capability_registry_version:
+        description: Capability registry version for the application release
+        required: false
+        default: '1'
+        type: string
+      schema_epoch:
+        description: Application schema epoch
+        required: false
+        default: '1'
+        type: string
+      upgradeable_from:
+        description: JSON array of explicitly qualified previous release IDs
+        required: false
+        default: '[]'
+        type: string
       dry_run:
         description: Build and qualify without publishing or signing
         required: false
@@ -18,10 +38,11 @@ env:
   IMAGE_NAME: mb-odoo-extension
   ODOO_IMAGE: docker.io/library/odoo@sha256:94a4f480b8039dc9ca2bca9e77e59f97d3311f66e2aad663cf2670be9c66d4ea
   SYFT_IMAGE: anchore/syft:v1.29.0@sha256:e86b0ba0b1d2fe8a2e9f96ed9b22033df9781f43b9a7eb27c57e6c89234946bc
-  GRYPE_IMAGE: anchore/grype:v0.96.0@sha256:b565beceb9c741b248ecdc071a4b91716fa8fb3b744676855cf89aae754db8f2
+  GRYPE_IMAGE: anchore/grype:v0.118.0@sha256:8a93fc48da96bd6ec5981279d099b69de11541dc68fdf222fb9161f8ff284af7
 
 jobs:
   verify-ci:
+    permissions: {contents: read, actions: read}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -188,7 +209,7 @@ jobs:
             .platforms[0].evidence={
               sbom:{reference:$sbom_ref,subject_digest:($sbom_ref|split("@")|last),sha256_digest:$sbom_content},
               vulnerability_report:{reference:$vuln_ref,subject_digest:($vuln_ref|split("@")|last),sha256_digest:$vuln_content},
-              scanner:"syft 1.29.0 / grype 0.96.0",advisory_snapshot_at:$snapshot,
+              scanner:"syft 1.29.0 / grype 0.118.0",advisory_snapshot_at:$snapshot,
               policy_digest:$policy,sbom_kind:"observed",capability_checks_digest:$capability
             }' release/runtime-descriptor.base.json > release/runtime-descriptor.json
           jq -n --arg signature "$signature" --arg signature_content "$signature_content" \
@@ -209,6 +230,66 @@ jobs:
             --output release/release-metadata.json
           cp contracts/mb_control_v1.json dependencies/python-requirements.lock \
             dependencies/inventory.json dependencies/vulnerability-policy.json release/
+
+      - name: Compose application release admission payload
+        if: ${{ !inputs.dry_run }}
+        env:
+          CAPABILITY_REGISTRY_VERSION: ${{ inputs.capability_registry_version }}
+          SCHEMA_EPOCH: ${{ inputs.schema_epoch }}
+          UPGRADEABLE_FROM: ${{ inputs.upgradeable_from }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib, json, os, subprocess
+          from datetime import datetime, timezone
+          previous = json.loads(os.environ.get("UPGRADEABLE_FROM") or "[]")
+          if not isinstance(previous, list) or len(previous) > 100 or any(not isinstance(item, str) for item in previous):
+              raise SystemExit("upgradeable_from must be a bounded JSON array of release IDs")
+          built_at = datetime.now(timezone.utc)
+          identity = hashlib.sha256(f"{os.environ['GITHUB_SHA']}:{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}".encode()).hexdigest()[:16]
+          command = ["python3", "tools/application_release.py",
+              "--metadata", "release/release-metadata.json",
+              "--release-id", f"odoo-{built_at:%Y.%m.%d}-{identity}",
+              "--built-at", built_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "--capability-registry-version", os.environ.get("CAPABILITY_REGISTRY_VERSION") or "1",
+              "--schema-epoch", os.environ.get("SCHEMA_EPOCH") or "1",
+              "--output", "release/application-release.payload.json"]
+          for release in previous:
+              command.extend(["--upgradeable-from", release])
+          subprocess.run(command, check=True)
+          PYTHON
+
+      - name: Sign and publish application admission evidence
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle release/application-admission.bundle.json release/application-release.payload.json
+          tag="$REGISTRY/$REPOSITORY_PREFIX/$IMAGE_NAME-evidence:${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-application-admission"
+          oras push "$tag" --artifact-type application/vnd.dev.sigstore.bundle.v0.3+json \
+            release/application-admission.bundle.json:application/json
+          APPLICATION_ADMISSION_REF="${tag%:*}@$(oras resolve "$tag")"
+          export APPLICATION_ADMISSION_REF
+          python3 - <<'PYTHON'
+          import hashlib, json, os
+          from pathlib import Path
+          manifest = json.loads(Path("release/application-release.payload.json").read_text())
+          reference = os.environ["APPLICATION_ADMISSION_REF"]
+          manifest["admission_signature"] = {
+              "reference": reference,
+              "subject_digest": reference.rsplit("@", 1)[1],
+              "sha256_digest": "sha256:" + hashlib.sha256(Path("release/application-admission.bundle.json").read_bytes()).hexdigest(),
+          }
+          Path("release/application-release.json").write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")))
+          PYTHON
+
+      - name: Upload importable application release
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: application-release-${{ github.sha }}
+          path: release/application-release.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Publish signed release admission
         if: ${{ !inputs.dry_run }}
