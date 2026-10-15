@@ -37,3 +37,7 @@ build/imports/
 # published @makersbrain/ui version the SCSS projection check uses; nothing
 # from it ships in the Odoo image.
 node_modules/
+.agents/
+.claude/
+.envrc
+skills-lock.json
