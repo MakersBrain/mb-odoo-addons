@@ -28,6 +28,10 @@ from ..controllers.login import (
 )
 
 
+class SessionDict(dict):
+    can_save = False
+
+
 @tagged("post_install", "-at_install")
 class TestControlBridge(TransactionCase):
     @classmethod
@@ -340,7 +344,7 @@ class TestControlBridge(TransactionCase):
             "created_at": 100,
         }
         fake_request = MagicMock()
-        fake_request.session = {ATTEMPT_SESSION_KEY: [other, attempt]}
+        fake_request.session = SessionDict({ATTEMPT_SESSION_KEY: [other, attempt]})
         with (
             patch("odoo.addons.mb_control_bridge.controllers.login.request", fake_request),
             patch("odoo.addons.mb_control_bridge.controllers.login.time.time", return_value=101),
@@ -359,15 +363,17 @@ class TestControlBridge(TransactionCase):
     def test_oidc_pending_attempt_read_prunes_invalid_timestamps(self):
         valid = {"state": "live", "created_at": 100}
         fake_request = MagicMock()
-        fake_request.session = {
-            ATTEMPT_SESSION_KEY: [
-                valid,
-                {"state": "expired", "created_at": -200},
-                {"state": "malformed", "created_at": "100"},
-                {"state": "future", "created_at": 107},
-                "not-an-attempt",
-            ]
-        }
+        fake_request.session = SessionDict(
+            {
+                ATTEMPT_SESSION_KEY: [
+                    valid,
+                    {"state": "expired", "created_at": -200},
+                    {"state": "malformed", "created_at": "100"},
+                    {"state": "future", "created_at": 107},
+                    "not-an-attempt",
+                ]
+            }
+        )
         with (
             patch("odoo.addons.mb_control_bridge.controllers.login.request", fake_request),
             patch("odoo.addons.mb_control_bridge.controllers.login.time.time", return_value=101),
@@ -378,7 +384,7 @@ class TestControlBridge(TransactionCase):
     def test_unmatched_oidc_state_falls_through_without_spending_other_attempts(self):
         other = {"state": "other-tab", "created_at": 100}
         fake_request = MagicMock()
-        fake_request.session = {ATTEMPT_SESSION_KEY: [other]}
+        fake_request.session = SessionDict({ATTEMPT_SESSION_KEY: [other]})
         fake_request.env.__getitem__.return_value.sudo.return_value.get_param.return_value = "0"
         parent_response = object()
         with (
@@ -390,27 +396,33 @@ class TestControlBridge(TransactionCase):
             ) as parent_signin,
         ):
             result = MBCodeFlowController.signin.original_endpoint(
-                MBCodeFlowController(), state="unrelated-state", access_token="parent-token"
+                MBCodeFlowController(),
+                state=json.dumps({"d": "other-db", "p": 7}),
+                access_token="parent-token",
             )
         self.assertIs(result, parent_response)
-        parent_signin.assert_called_once_with(state="unrelated-state", access_token="parent-token")
+        parent_signin.assert_called_once_with(
+            state=json.dumps({"d": "other-db", "p": 7}), access_token="parent-token"
+        )
         self.assertEqual(fake_request.session[ATTEMPT_SESSION_KEY], [other])
 
-    def test_expired_oidc_state_is_pruned_and_falls_through(self):
+    def test_expired_oidc_state_is_pruned_and_rejected_without_parent_fallback(self):
         fake_request = MagicMock()
-        fake_request.session = {ATTEMPT_SESSION_KEY: [{"state": "stale", "created_at": -200}]}
+        fake_request.session = SessionDict(
+            {ATTEMPT_SESSION_KEY: [{"state": "stale", "created_at": -200}]}
+        )
         fake_request.env.__getitem__.return_value.sudo.return_value.get_param.return_value = "0"
-        parent_response = object()
         with (
             patch("odoo.addons.mb_control_bridge.controllers.login.request", fake_request),
             patch("odoo.addons.mb_control_bridge.controllers.login.ensure_db"),
             patch("odoo.addons.mb_control_bridge.controllers.login.time.time", return_value=101),
-            patch.object(OAuthControllerBase, "signin", return_value=parent_response),
+            patch.object(OAuthControllerBase, "signin", side_effect=AssertionError),
         ):
             result = MBCodeFlowController.signin.original_endpoint(
                 MBCodeFlowController(), state="stale", access_token="parent-token"
             )
-        self.assertIs(result, parent_response)
+        self.assertIs(result, fake_request.redirect.return_value)
+        fake_request.redirect.assert_called_once_with("/web/login?oauth_error=2", 303)
         self.assertEqual(fake_request.session[ATTEMPT_SESSION_KEY], [])
 
     def test_oidc_login_does_not_walk_past_a_pending_second_factor(self):
@@ -435,7 +447,7 @@ class TestControlBridge(TransactionCase):
 
     def test_implicit_callback_for_configured_provider_fails_closed(self):
         fake_request = MagicMock()
-        fake_request.session = {}
+        fake_request.session = SessionDict({})
         fake_request.env.__getitem__.return_value.sudo.return_value.get_param.return_value = "42"
         redirect = MagicMock()
         fake_request.redirect.return_value = redirect

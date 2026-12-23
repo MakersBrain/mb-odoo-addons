@@ -86,14 +86,6 @@ def _classify_tool(path: str) -> set[str]:
         return {"frontend"}
     if "i18n" in name or name.startswith("check_po"):
         return {"i18n"}
-    if name in {
-        "check_addons.py",
-        "ci_extension.sh",
-        "dependency_policy.py",
-        "extension_manifest.py",
-        "extension_manifest.sh",
-    }:
-        return _all_lanes()
     return _all_lanes()
 
 

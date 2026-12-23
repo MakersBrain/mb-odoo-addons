@@ -207,8 +207,7 @@ check: lint format-check typecheck i18n-check po-parse-check brand-check depende
 
 policy-test: ## Exercise static security and dependency rules against canaries
 	python3 -m unittest tools.test_check_addons tools.test_dependency_policy \
-		tools.test_ci_changed_paths tools.test_ci_release_admission \
-		tools.test_ci_required_gate
+		tools.test_ci_changed_paths tools.test_ci_required_gate
 
 migration-check: ## Match migration files, phases, and manifest version bumps
 	python3 tools/check_migration_matrix.py

@@ -87,20 +87,21 @@ Translation conventions and review commands are documented in
 | `config/` | Local Odoo configuration |
 | `contracts/` | Generated private bridge API contract |
 | `dependencies/` | Runtime inventory, hash-checked extension lock, and offline wheelhouse |
-| `deploy/` | Immutable extension-bundle transport build (not an Odoo runtime image) |
+| `deploy/` | Release image build: official Odoo 19 plus these addons |
 | `docs/` | Cross-addon operational documentation |
 | `scripts/` | Repeatable development and operational utilities |
-| `tools/` | Static checks, translations, contract generation, and release tooling |
+| `tools/` | Static checks, translations and contract generation |
 | `docker-compose.yml` | Self-contained local PostgreSQL/Odoo/Mailpit stack |
 | `Makefile` | Supported local development and validation entry points |
 
 Third-party OCA sources are reproducibly vendored into the ignored `oca/`
 directory with `make oca`; no current addon manifest depends on an OCA addon.
 
-Releases run the exact digest-pinned official Odoo image. MakersBrain code is a
-separately signed transport image containing `/payload/addons`, an empty-by-
-default `/payload/python`, and a complete digest-bound manifest. The transport
-image is copied by the deployment helper and is never used as the Odoo runtime.
+A release is one image, `mb-odoo:<git sha>`, built from `deploy/Odoo.Dockerfile`:
+the digest-pinned official Odoo 19 image with the addons at
+`/opt/makersbrain/addons`. CI builds and pushes it from `main` once every
+selected lane has passed; the control plane pins it by digest when the release
+is published.
 
 The public homepage, privacy policy, and terms are owned by the separate
 [`MakersBrain/mb-site`](https://github.com/MakersBrain/mb-site) static site.
