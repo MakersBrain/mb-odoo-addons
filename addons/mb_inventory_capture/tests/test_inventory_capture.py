@@ -1,5 +1,7 @@
 import base64
 import io
+import os
+import tempfile
 import uuid
 from unittest.mock import Mock, patch
 
@@ -52,6 +54,15 @@ class TestInventoryCapture(TransactionCase):
             ],
             limit=1,
         )
+
+    def workshop_token_root(self, company):
+        """Return a credential directory shaped like the one a server mounts."""
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        path = os.path.join(root.name, company.mb_control_workshop_id)
+        with open(path, "w", encoding="utf-8") as stream:
+            stream.write("workshop-credential")
+        return root.name
 
     def test_result_ingress_is_private_but_user_actions_remain_public(self):
         with self.assertRaises(AccessError):
@@ -621,7 +632,7 @@ class TestInventoryCapture(TransactionCase):
                 "os.environ",
                 {
                     "MB_CONTROL_API_URL": "https://control.example.test",
-                    "MB_CONTROL_BRIDGE_TOKEN": "fixture-token",
+                    "MB_ODOO_CLIENT_TOKEN_ROOT": self.workshop_token_root(capture.company_id),
                 },
             ),
             patch(
@@ -822,7 +833,7 @@ class TestInventoryCapture(TransactionCase):
                 "os.environ",
                 {
                     "MB_CONTROL_API_URL": "https://control.example.test",
-                    "MB_CONTROL_BRIDGE_TOKEN": "fixture-token",
+                    "MB_ODOO_CLIENT_TOKEN_ROOT": self.workshop_token_root(capture.company_id),
                 },
             ),
             patch(

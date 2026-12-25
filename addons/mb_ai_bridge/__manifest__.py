@@ -8,7 +8,7 @@ this addon validates descriptor-only payloads, submits idempotent operations to
 the MakersBrain control plane, and rejects raw provider bodies. Provider keys,
 SDKs, routing, quotas, and retries remain outside Odoo in the extraction broker.
 """,
-    "version": "19.0.1.0.1",
+    "version": "19.0.1.0.2",
     "license": "AGPL-3",
     "category": "Technical/Technical",
     "author": "MakersBrain",

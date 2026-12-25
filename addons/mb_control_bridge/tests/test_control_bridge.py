@@ -14,8 +14,10 @@ from odoo.addons.base.models.ir_module import IrModuleModule
 
 from ..controllers.auth import (
     bootstrap_credential,
+    control_api_url,
     credential_matches,
     read_single_line_secret,
+    workshop_credential,
 )
 from ..controllers.login import (
     ATTEMPT_SESSION_KEY,
@@ -325,6 +327,107 @@ class TestControlBridge(TransactionCase):
             os.symlink("missing", path)
             with self.assertRaises(ValueError):
                 read_single_line_secret(path)
+
+    def test_identity_tokens_go_only_to_the_control_plane(self):
+        for url in (
+            "http://control-api:8080",
+            "http://control-api:8080/",
+            "https://control.example.test",
+            "http://control.localhost:8175",
+        ):
+            self.assertEqual(control_api_url({"MB_CONTROL_API_URL": url}), url.rstrip("/"))
+        for url in (
+            "",
+            "http://control.example.test",
+            "http://control-api:80800",
+            "http://control-api:8080.evil.test",
+            "http://control-api:8080@evil.test",
+            "http://control-api",
+        ):
+            self.assertEqual(control_api_url({"MB_CONTROL_API_URL": url}), "", url)
+
+    def test_workshop_credential_is_read_from_its_own_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            environ = {"MB_ODOO_CLIENT_TOKEN_ROOT": root}
+            with open(os.path.join(root, self.workshop_id), "w", encoding="utf-8") as stream:
+                stream.write("workshop-credential\n")
+            self.assertEqual(workshop_credential(self.workshop_id, environ), "workshop-credential")
+            with self.assertRaises(OSError):
+                workshop_credential(str(uuid.uuid4()), environ)
+            for invalid in (False, "", "..", "../" + self.workshop_id, self.workshop_id.upper()):
+                with self.assertRaises(ValueError):
+                    workshop_credential(invalid, environ)
+
+    def _identity_check(self, root, api_url="http://control-api:8080", status_ok=True):
+        fake_request = MagicMock()
+        fake_request.env.company.sudo.return_value.mb_control_workshop_id = self.workshop_id
+        response = MagicMock(ok=status_ok, headers={})
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [json.dumps({"subject": self.subject}).encode()]
+        with (
+            patch("odoo.addons.mb_control_bridge.controllers.login.request", fake_request),
+            patch.dict(
+                os.environ,
+                {
+                    "MB_CONTROL_API_URL": api_url,
+                    "MB_ODOO_CLIENT_TOKEN_ROOT": root,
+                    # Present on every server, and refused by the control plane.
+                    "MB_CONTROL_BRIDGE_TOKEN_FILE": os.path.join(root, "bridge-token"),
+                },
+            ),
+            patch(
+                "odoo.addons.mb_control_bridge.controllers.login.requests.post",
+                return_value=response,
+            ) as post,
+        ):
+            try:
+                subject = MBCodeFlowController()._validate_tokens(
+                    {"nonce": "expected-nonce"},
+                    {"id_token": "id-token", "access_token": "access-token"},
+                )
+            except AccessDenied:
+                subject = None
+        return subject, post
+
+    def test_sign_in_is_verified_with_the_workshop_credential_on_a_server(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name, value in (
+                (self.workshop_id, "workshop-credential"),
+                ("bridge-token", "shared-credential"),
+            ):
+                with open(os.path.join(root, name), "w", encoding="utf-8") as stream:
+                    stream.write(value)
+            subject, post = self._identity_check(root)
+            self.assertEqual(subject, self.subject)
+            post.assert_called_once()
+            self.assertEqual(
+                post.call_args.args[0],
+                f"http://control-api:8080/internal/v1/workshops/{self.workshop_id}/oidc/verify",
+            )
+            self.assertEqual(
+                post.call_args.kwargs["headers"], {"Authorization": "Bearer workshop-credential"}
+            )
+            self.assertEqual(
+                post.call_args.kwargs["json"],
+                {
+                    "id_token": "id-token",
+                    "access_token": "access-token",
+                    "nonce": "expected-nonce",
+                },
+            )
+
+            subject, post = self._identity_check(root, status_ok=False)
+            self.assertIsNone(subject)
+            post.assert_called_once()
+
+            subject, post = self._identity_check(root, api_url="http://control.example.test")
+            self.assertIsNone(subject)
+            post.assert_not_called()
+
+            os.unlink(os.path.join(root, self.workshop_id))
+            subject, post = self._identity_check(root)
+            self.assertIsNone(subject)
+            post.assert_not_called()
 
     def test_oidc_helpers_enforce_pkce_encoding_and_local_redirects(self):
         self.assertEqual(_base64url(b"\xff"), "_w")

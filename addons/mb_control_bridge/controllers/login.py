@@ -1,7 +1,7 @@
 import base64
 import hashlib
 import json
-import os
+import logging
 import secrets
 import time
 from urllib.parse import urljoin, urlparse
@@ -21,7 +21,9 @@ from odoo.addons.auth_oauth.controllers.main import (
 )
 from odoo.addons.web.controllers.utils import _get_login_redirect_url, ensure_db
 
-from .auth import bootstrap_credential
+from .auth import control_api_url, workshop_credential
+
+_logger = logging.getLogger(__name__)
 
 ATTEMPT_SESSION_KEY = "mb_oidc_login_attempts"
 ATTEMPT_LIFETIME_SECONDS = 300
@@ -239,16 +241,14 @@ class MBCodeFlowController(OAuthControllerBase):
     def _validate_tokens(self, attempt, tokens):
         company = request.env.company.sudo()
         workshop_id = company.mb_control_workshop_id or ""
-        control_api = os.environ.get("MB_CONTROL_API_URL", "").rstrip("/")
-        if not workshop_id or not control_api.startswith(("https://", "http://control.localhost:")):
+        control_api = control_api_url()
+        if not workshop_id or not control_api:
             raise AccessDenied()
         endpoint = f"{control_api}/internal/v1/workshops/{workshop_id}/oidc/verify"
         try:
-            credential = bootstrap_credential()
+            credential = workshop_credential(workshop_id)
         except (OSError, UnicodeError, ValueError) as exc:
             raise AccessDenied() from exc
-        if not credential:
-            raise AccessDenied()
         with requests.post(
             endpoint,
             headers={"Authorization": f"Bearer {credential}"},
@@ -327,6 +327,7 @@ class MBCodeFlowController(OAuthControllerBase):
                 response.autocorrect_location_header = False
                 return response
             return super().signin(**params)
+        step = "login attempt"
         try:
             attempt = self._consume_attempt(params.get("state"))
             if params.get("error") or not isinstance(params.get("code"), str):
@@ -339,10 +340,16 @@ class MBCodeFlowController(OAuthControllerBase):
             )
             if not provider or not provider.enabled or not provider.mb_code_flow:
                 raise AccessDenied()
+            step = "code exchange"
             tokens = self._redeem_code(provider, attempt, params["code"])
+            step = "identity check by the control plane"
             subject = self._validate_tokens(attempt, tokens)
+            step = "workshop account"
             return self._login_existing_user(provider, subject, attempt["return_target"])
-        except (AccessDenied, KeyError, TypeError, ValueError, requests.RequestException):
+        except (AccessDenied, KeyError, TypeError, ValueError, requests.RequestException) as exc:
+            # The browser only learns that sign-in failed. Name the step here,
+            # never the tokens or the person.
+            _logger.info("MakersBrain sign-in refused at: %s (%s)", step, type(exc).__name__)
             response = request.redirect("/web/login?oauth_error=2", 303)
             response.autocorrect_location_header = False
             return response
