@@ -31,7 +31,7 @@ past schemas, retired formats, or upgrade paths.
 | Addon | Version | Addon | Version |
 | --- | --- | --- | --- |
 | `l10n_fr_micro_enterprise` | 19.0.4.0.3 | `l10n_fr_micro_urssaf` | 19.0.2.0.2 |
-| `mb_account_payment_sumup` | 19.0.1.1.3 | `mb_ai_bridge` | 19.0.1.0.1 |
+| `mb_account_payment_sumup` | 19.0.1.1.3 | `mb_ai_bridge` | 19.0.1.0.2 |
 | `mb_brand` | 19.0.1.0.1 | `mb_catalogue_sync` | 19.0.1.5.1 |
 | `mb_ceramics_base` | 19.0.1.0.1 | `mb_ceramics_compliance` | 19.0.1.0.2 |
 | `mb_ceramics_firing` | 19.0.3.0.3 | `mb_ceramics_workflow` | 19.0.3.0.4 |
@@ -40,7 +40,7 @@ past schemas, retired formats, or upgrade paths.
 | `mb_commercial_operations_mrp` | 19.0.2.0.1 | `mb_commercial_operations_pos` | 19.0.2.0.2 |
 | `mb_commercial_operations_purchase` | 19.0.2.0.2 | `mb_commercial_operations_sale` | 19.0.2.0.2 |
 | `mb_commercial_operations_stock` | 19.0.2.0.2 | `mb_commercial_operations_urssaf` | 19.0.2.3.0 |
-| `mb_control_bridge` | 19.0.2.0.2 | `mb_dbfilter_gateway` | 19.0.1.0.2 |
+| `mb_control_bridge` | 19.0.2.0.3 | `mb_dbfilter_gateway` | 19.0.1.0.2 |
 | `mb_depot` | 19.0.4.0.10 | `mb_email_bridge` | 19.0.1.1.2 |
 | `mb_inventory_capture` | 19.0.1.1.2 | `mb_inventory_capture_catalogue` | 19.0.1.0.4 |
 | `mb_invoice_capture` | 19.0.1.5.5 | `mb_kiln_bridge` | 19.0.1.3.2 |

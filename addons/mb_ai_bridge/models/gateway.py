@@ -8,6 +8,8 @@ import requests
 from odoo import _, api, models
 from odoo.exceptions import UserError, ValidationError
 
+from odoo.addons.mb_control_bridge.controllers.auth import workshop_credential
+
 MAX_JOB_PAYLOAD_CHARS = 131_072
 MAX_OPERATION_KEY_CHARS = 255
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -73,6 +75,13 @@ class AiGateway(models.AbstractModel):
             raise ValidationError(_("The AI job payload exceeds the descriptor limit."))
 
     @api.model
+    def _workshop_token(self, workshop_id):
+        try:
+            return workshop_credential(workshop_id)
+        except (OSError, UnicodeError, ValueError) as error:
+            raise UserError(_("The MakersBrain AI gateway is not configured.")) from error
+
+    @api.model
     def submit(self, *, company, task, operation_key, payload):
         company.ensure_one()
         workshop_id = str(company.mb_control_workshop_id or "").lower()
@@ -89,10 +98,10 @@ class AiGateway(models.AbstractModel):
         contract = self._contract(task)
 
         base_url = os.environ.get("MB_CONTROL_API_URL", "").strip().rstrip("/")
-        token = os.environ.get("MB_CONTROL_BRIDGE_TOKEN", "")
         parsed_url = urlparse(base_url)
-        if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname or not token:
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
             raise UserError(_("The MakersBrain AI gateway is not configured."))
+        token = self._workshop_token(workshop_id)
         relative_path = contract["path"].format(workshop_id=workshop_id)
         endpoint = urljoin(f"{base_url}/", relative_path)
         timeout = (
@@ -135,10 +144,10 @@ class AiGateway(models.AbstractModel):
         if contract.get("mode") != "request":
             raise ValidationError(_("This AI task does not allow synchronous requests."))
         base_url = os.environ.get("MB_CONTROL_API_URL", "").strip().rstrip("/")
-        token = os.environ.get("MB_CONTROL_BRIDGE_TOKEN", "")
         parsed_url = urlparse(base_url)
-        if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname or not token:
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
             raise UserError(_("The MakersBrain AI gateway is not configured."))
+        token = self._workshop_token(workshop_id)
         endpoint = urljoin(
             f"{base_url}/",
             contract["path"].format(workshop_id=workshop_id),

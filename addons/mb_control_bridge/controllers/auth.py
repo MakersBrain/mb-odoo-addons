@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -10,6 +11,16 @@ from odoo.http import request
 
 TOKEN_ENV = "MB_CONTROL_BRIDGE_TOKEN"
 TOKEN_FILE_ENV = "MB_CONTROL_BRIDGE_TOKEN_FILE"
+API_URL_ENV = "MB_CONTROL_API_URL"
+WORKSHOP_TOKEN_ROOT_ENV = "MB_ODOO_CLIENT_TOKEN_ROOT"
+WORKSHOP_TOKEN_ROOT = "/run/mb-odoo-client-secrets"
+WORKSHOP_ID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+)
+# The control plane's address on the private network of every server, where the
+# two containers talk directly. Any other plain-text address is refused.
+PRIVATE_API_URL = "http://control-api:8080"
+LOCAL_API_PREFIX = "http://control.localhost:"
 MAX_SECRET_BYTES = 64 * 1024
 MAX_BODY_BYTES = 26 * 1024 * 1024
 
@@ -39,6 +50,28 @@ def bootstrap_credential(environ=None):
     if secret_file:
         return read_single_line_secret(secret_file)
     return plaintext
+
+
+def control_api_url(environ=None):
+    """Return the control-plane address when identity tokens may be sent to it."""
+    environ = os.environ if environ is None else environ
+    url = environ.get(API_URL_ENV, "").strip().rstrip("/")
+    if url == PRIVATE_API_URL or url.startswith(("https://", LOCAL_API_PREFIX)):
+        return url
+    return ""
+
+
+def workshop_credential(workshop_id, environ=None):
+    """Read the credential the control plane expects from one workshop.
+
+    The bootstrap credential is shared by the whole server and only opens a
+    database that has no verifier yet. The control plane never accepts it.
+    """
+    environ = os.environ if environ is None else environ
+    if not isinstance(workshop_id, str) or not WORKSHOP_ID_RE.fullmatch(workshop_id):
+        raise ValueError("a workshop credential needs a workshop ID")
+    root = environ.get(WORKSHOP_TOKEN_ROOT_ENV) or WORKSHOP_TOKEN_ROOT
+    return read_single_line_secret(Path(root) / workshop_id)
 
 
 def credential_matches(supplied, expected_hash, bootstrap_token, allow_initial_bootstrap):

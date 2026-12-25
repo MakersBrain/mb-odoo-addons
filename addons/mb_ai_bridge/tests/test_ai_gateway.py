@@ -1,10 +1,11 @@
 import os
+import tempfile
 import uuid
 from unittest.mock import Mock, patch
 
 import requests
 
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests import TransactionCase, tagged
 
 
@@ -20,6 +21,13 @@ class TestAiGateway(TransactionCase):
         cls.company = cls.env.company
         cls.company.mb_control_workshop_id = str(uuid.uuid4())
         cls.gateway = cls.env["mb.ai.gateway"]
+        token_root = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(token_root.cleanup)
+        cls.token_root = token_root.name
+        with open(
+            os.path.join(cls.token_root, cls.company.mb_control_workshop_id), "w", encoding="utf-8"
+        ) as stream:
+            stream.write("workshop-credential")
 
     def contracts(self):
         return {
@@ -47,7 +55,7 @@ class TestAiGateway(TransactionCase):
                 os.environ,
                 {
                     "MB_CONTROL_API_URL": "https://control.internal",
-                    "MB_CONTROL_BRIDGE_TOKEN": "secret",
+                    "MB_ODOO_CLIENT_TOKEN_ROOT": self.token_root,
                 },
             ),
             patch(
@@ -62,6 +70,9 @@ class TestAiGateway(TransactionCase):
             )
         self.assertEqual(result, {"outcome": "accepted", "operation_id": operation_id})
         self.assertEqual(post.call_args.kwargs["headers"]["Idempotency-Key"], "fixture:1")
+        self.assertEqual(
+            post.call_args.kwargs["headers"]["Authorization"], "Bearer workshop-credential"
+        )
         self.assertFalse(post.call_args.kwargs["allow_redirects"])
 
     def test_image_bytes_and_credentials_are_rejected(self):
@@ -81,7 +92,7 @@ class TestAiGateway(TransactionCase):
                 os.environ,
                 {
                     "MB_CONTROL_API_URL": "https://control.internal",
-                    "MB_CONTROL_BRIDGE_TOKEN": "secret",
+                    "MB_ODOO_CLIENT_TOKEN_ROOT": self.token_root,
                 },
             ),
             patch(
@@ -127,7 +138,7 @@ class TestAiGateway(TransactionCase):
                 os.environ,
                 {
                     "MB_CONTROL_API_URL": "https://control.internal",
-                    "MB_CONTROL_BRIDGE_TOKEN": "secret",
+                    "MB_ODOO_CLIENT_TOKEN_ROOT": self.token_root,
                 },
             ),
             patch(
@@ -140,4 +151,30 @@ class TestAiGateway(TransactionCase):
                 payload={"value": "safe"},
             )
         self.assertEqual(result, {"candidates": []})
-        self.assertNotIn("Idempotency-Key", post.call_args.kwargs["headers"])
+        self.assertEqual(
+            post.call_args.kwargs["headers"], {"Authorization": "Bearer workshop-credential"}
+        )
+
+    def test_missing_workshop_credential_sends_nothing(self):
+        with (
+            tempfile.TemporaryDirectory() as empty_root,
+            patch.object(
+                type(self.gateway), "_task_contracts", autospec=True, return_value=self.contracts()
+            ),
+            patch.dict(
+                os.environ,
+                {
+                    "MB_CONTROL_API_URL": "https://control.internal",
+                    "MB_CONTROL_BRIDGE_TOKEN": "shared-credential",
+                    "MB_ODOO_CLIENT_TOKEN_ROOT": empty_root,
+                },
+            ),
+            patch("odoo.addons.mb_ai_bridge.models.gateway.requests.post") as post,
+        ):
+            with self.assertRaises(UserError):
+                self.gateway.submit(
+                    company=self.company, task="fixture", operation_key="fixture:2", payload={}
+                )
+            with self.assertRaises(UserError):
+                self.gateway.request(company=self.company, task="fixture-request", payload={})
+        post.assert_not_called()

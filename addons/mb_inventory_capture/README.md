@@ -101,8 +101,8 @@ documentation when implementing adapters.
 
 The tenant Odoo process receives:
 
-- `MB_CONTROL_BRIDGE_TOKEN`: tenant-scoped service credential, injected as an
-  environment secret and never stored in an Odoo model;
+- `MB_ODOO_CLIENT_TOKEN_ROOT`: directory holding one credential file per
+  workshop, mounted read-only and never stored in an Odoo model;
 - `MB_CONTROL_API_URL`: internal control API base URL.
 
 Each company must also explicitly enable **Allow AI fallback for inventory

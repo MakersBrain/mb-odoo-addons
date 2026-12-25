@@ -22,7 +22,11 @@ removed before exchanging the code and expires after five minutes.
 - **Cross-tenant confusion:** the workshop is selected by the internal API path
   and authenticated tenant credential, never by a request-body claim. Odoo
   accepts only the allowlisted stable subject and links only an already
-  provisioned user for the configured provider.
+  provisioned user for the configured provider. The credential is the
+  workshop's own file; the server-wide bootstrap credential is never sent.
+- **Token exposure to the control API:** the address must be HTTPS, or exactly
+  `http://control-api:8080`, the private container network of one server. Any
+  other plain-text address is refused before a token is sent.
 - **Control-API outage:** timeout, TLS, malformed response, or non-success status
   fails closed. Upstream response bodies and bearer material are not logged or
   copied into redirects and errors.
