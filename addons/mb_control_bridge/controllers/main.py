@@ -87,6 +87,8 @@ class ControlPlaneBridge(http.Controller):
     def carrier_targets(self):
         try:
             authenticate_control_request()
+            if "delivery.carrier" not in request.env:
+                return request.make_json_response([])
             carriers = (
                 request.env["delivery.carrier"]
                 .sudo()

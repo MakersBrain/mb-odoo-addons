@@ -360,8 +360,9 @@ class TestControlBridge(TransactionCase):
 
     def _identity_check(self, root, api_url="http://control-api:8080", status_ok=True):
         fake_request = MagicMock()
-        fake_request.env.company.sudo.return_value.mb_control_workshop_id = self.workshop_id
-        response = MagicMock(ok=status_ok, headers={})
+        public_user = fake_request.env.ref.return_value.sudo.return_value
+        public_user.company_id.mb_control_workshop_id = self.workshop_id
+        response = MagicMock(ok=status_ok, status_code=200 if status_ok else 401, headers={})
         response.__enter__.return_value = response
         response.iter_content.return_value = [json.dumps({"subject": self.subject}).encode()]
         with (
