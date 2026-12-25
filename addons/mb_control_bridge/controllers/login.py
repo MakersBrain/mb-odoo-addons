@@ -239,16 +239,20 @@ class MBCodeFlowController(OAuthControllerBase):
         return tokens
 
     def _validate_tokens(self, attempt, tokens):
-        company = request.env.company.sudo()
-        workshop_id = company.mb_control_workshop_id or ""
+        # This route has no user yet, so `request.env.company` is empty. The
+        # bridge routes run as the public user: take the company they linked.
+        company = request.env.ref("base.public_user").sudo().company_id
+        workshop_id = company.mb_control_workshop_id
+        if not workshop_id:
+            raise AccessDenied("this database is not linked to a workshop")
         control_api = control_api_url()
-        if not workshop_id or not control_api:
-            raise AccessDenied()
+        if not control_api:
+            raise AccessDenied("the control-plane address is not trusted")
         endpoint = f"{control_api}/internal/v1/workshops/{workshop_id}/oidc/verify"
         try:
             credential = workshop_credential(workshop_id)
         except (OSError, UnicodeError, ValueError) as exc:
-            raise AccessDenied() from exc
+            raise AccessDenied("the workshop credential cannot be read") from exc
         with requests.post(
             endpoint,
             headers={"Authorization": f"Bearer {credential}"},
@@ -261,7 +265,7 @@ class MBCodeFlowController(OAuthControllerBase):
             stream=True,
         ) as response:
             if not response.ok:
-                raise AccessDenied()
+                raise AccessDenied(f"the control plane answered {response.status_code}")
             identity = _bounded_json(response)
         subject = identity.get("subject")
         if not isinstance(subject, str) or not subject or set(identity) - {"subject"}:
@@ -347,9 +351,10 @@ class MBCodeFlowController(OAuthControllerBase):
             step = "workshop account"
             return self._login_existing_user(provider, subject, attempt["return_target"])
         except (AccessDenied, KeyError, TypeError, ValueError, requests.RequestException) as exc:
-            # The browser only learns that sign-in failed. Name the step here,
-            # never the tokens or the person.
-            _logger.info("MakersBrain sign-in refused at: %s (%s)", step, type(exc).__name__)
+            # The browser only learns that sign-in failed. Name the step and our
+            # own reason here, never the tokens or the person.
+            reason = str(exc) if isinstance(exc, AccessDenied) else type(exc).__name__
+            _logger.info("MakersBrain sign-in refused at: %s (%s)", step, reason)
             response = request.redirect("/web/login?oauth_error=2", 303)
             response.autocorrect_location_header = False
             return response
